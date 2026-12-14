@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>True Shuffle tests</title>
+<style>body{font:14px monospace;padding:16px} .pass{color:green} .fail{color:#c00;font-weight:bold}</style></head>
+<body>
+<h1>True Shuffle tests</h1>
+<pre id="out"></pre>
+<script type="module">
+import { createClient, shuffled, chunks, uniqueJoin, randomInt, codeChallenge, CLIENT_ID } from '../spotify.js';
+import { fakeSpotify, memoryStorage, songList } from './fake-spotify.js';
+
+const out = document.getElementById('out');
+const results = [];
+function line(cls, text) { const s = document.createElement('span'); s.className = cls; s.textContent = text + '\n'; out.append(s); }
+function assert(cond, msg) { if (!cond) throw new Error(msg); }
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const sorted = a => a.slice().sort();
+
+async function test(name, fn) {
+  try { await fn(); results.push([name, true]); line('pass', `PASS  ${name}`); }
+  catch (e) { results.push([name, false, e.message]); line('fail', `FAIL  ${name}: ${e.message}`); console.error(e); }
+}
+
+// A signed-in client talking to a fake Spotify.
+function setup(opts) {
+  const fake = fakeSpotify(opts);
+  const storage = memoryStorage();
+  storage.setItem('ts_token', JSON.stringify({ access: fake.state.tokens.access, refresh: fake.state.tokens.refresh, expiresAt: Date.now() + 3600e3 }));
+  const waits = [];
+  const sp = createClient({ fetch: fake.fetch, storage, redirectUri: 'https://x.github.io/true-shuffle/', sleep: async () => {}, navigate: () => {}, onWait: s => waits.push(s) });
+  return { fake, storage, sp, waits };
+}
+
+await test('Fisher-Yates keeps every song exactly once and leaves the original alone', () => {
+  const a = songList('a', 500);
+  const copy = a.slice();
+  const s = shuffled(a);
+  assert(eq(a, copy), 'original changed');
+  assert(eq(sorted(s), sorted(a)), 'songs lost or doubled');
+  assert(!eq(s, a), 'order did not change');
+});
+
+await test('Fisher-Yates is fair (all 6 orders of 3 songs about equally likely)', () => {
+  const counts = {};
+  const N = 60000;
+  for (let i = 0; i < N; i++) { const k = shuffled(['a', 'b', 'c']).join(''); counts[k] = (counts[k] || 0) + 1; }
+  const keys = Object.keys(counts);
+  assert(keys.length === 6, `only ${keys.length} orders seen`);
+  for (const k of keys) assert(Math.abs(counts[k] - N / 6) < N / 6 * 0.06, `order ${k} seen ${counts[k]} times`);
+});
+
+await test('randomInt stays in range', () => {
+  for (let i = 0; i < 5000; i++) { const r = randomInt(7); assert(r >= 0 && r < 7 && Number.isInteger(r), `bad ${r}`); }
+  assert(randomInt(1) === 0, 'randomInt(1)');
+});
+
+await test('chunks splits into groups of 100', () => {
+  const c = chunks(songList('c', 250));
+  assert(eq(c.map(x => x.length), [100, 100, 50]), JSON.stringify(c.map(x => x.length)));
+  assert(chunks([]).length === 0, 'empty');
+});
+
+await test('uniqueJoin keeps first copy only', () => {
+  assert(eq(uniqueJoin([['a', 'b', 'c'], ['c', 'd', 'a'], ['e']]), ['a', 'b', 'c', 'd', 'e']), 'wrong');
+});
+
+await test('PKCE code challenge matches the RFC 7636 example', async () => {
+  // Expected values checked against .NET's SHA-256 on the PC, and the NIST "abc" test vector.
+  assert(await codeChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk') === 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', 'RFC example');
+  assert(await codeChallenge('abc') === 'ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0', 'abc');
+});
+
+await test('Sign-in: authorize URL has the right pieces, and the callback gets tokens', async () => {
+  const fake = fakeSpotify();
+  const storage = memoryStorage();
+  let went = null;
+  const sp = createClient({ fetch: fake.fetch, storage, redirectUri: 'https://x.github.io/true-shuffle/', navigate: u => { went = u; } });
+  assert(!sp.isSignedIn(), 'signed in too early');
+  await sp.startSignIn();
+  const u = new URL(went);
+  assert(u.origin + u.pathname === 'https://accounts.spotify.com/authorize', 'wrong host');
+  const p = u.searchParams;
+  assert(p.get('client_id') === CLIENT_ID, 'client id');
+  assert(p.get('response_type') === 'code', 'response_type');
+  assert(p.get('redirect_uri') === 'https://x.github.io/true-shuffle/', 'redirect');
+  assert(p.get('code_challenge_method') === 'S256', 'S256');
+  assert(p.get('code_challenge') === await codeChallenge(storage.getItem('ts_verifier')), 'challenge');
+  assert(p.get('scope') === 'playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private', 'scope');
+  assert(!p.has('client_secret'), 'secret!');
+  const ok = await sp.finishSignIn(`?code=GOODCODE&state=${encodeURIComponent(p.get('state'))}`);
+  assert(ok && sp.isSignedIn(), 'not signed in');
+  assert(storage.getItem('ts_verifier') === null, 'verifier left behind');
+  const tokenCall = fake.state.log.find(l => l.includes('/api/token'));
+  assert(tokenCall, 'no token call');
+});
+
+await test('Sign-in: a wrong state is refused', async () => {
+  const fake = fakeSpotify();
+  const storage = memoryStorage();
+  const sp = createClient({ fetch: fake.fetch, storage, redirectUri: 'r', navigate: () => {} });
+  await sp.startSignIn();
+  let threw = false;
+  try { await sp.finishSignIn('?code=GOODCODE&state=WRONG'); } catch { threw = true; }
+  assert(threw && !sp.isSignedIn(), 'accepted a bad state');
+});
+
+await test('Sign-in: page without ?code does nothing', async () => {
+  const { sp } = setup();
+  assert(await sp.finishSignIn('') === false, 'should be false');
+});
+
+await test('Playlists: follows next pages, keeps mine + collaborative, reads items.total', async () => {
+  const { fake, sp } = setup();
+  for (let i = 0; i < 60; i++) fake.addPlaylist(`Mine ${i}`, songList(`m${i}`, i));
+  fake.addPlaylist('Someone else', songList('x', 5), { owner: 'other' });
+  fake.addPlaylist('Shared', songList('s', 7), { owner: 'other', collaborative: true });
+  const list = await sp.myPlaylists();
+  assert(list.length === 61, `got ${list.length}`);
+  assert(!list.some(p => p.name === 'Someone else'), 'kept someone else');
+  assert(list.find(p => p.name === 'Shared').count === 7, 'shared count');
+  assert(list.find(p => p.name === 'Mine 42').count === 42, 'count');
+  assert(fake.state.log.filter(l => l.startsWith('GET /v1/me/playlists')).length === 2, 'did not page');
+});
+
+await test('Reading songs: uses /items, follows pages, skips local files, works with old "track" field', async () => {
+  for (const useOldTrackField of [false, true]) {
+    const { fake, sp } = setup({ useOldTrackField });
+    const id = fake.addPlaylist('Big', songList('b', 250), { local: 3 });
+    const r = await sp.playlistUris(id);
+    assert(r.uris.length === 250 && r.localCount === 3, `got ${r.uris.length}/${r.localCount}`);
+    assert(eq(r.uris, songList('b', 250)), 'order wrong');
+    assert(!fake.state.log.some(l => l.includes('/tracks')), 'used old /tracks path');
+    assert(fake.state.log.some(l => l.includes('additional_types=track,episode')), 'missing additional_types');
+  }
+});
+
+await test('Shuffle 920 songs: backup saved, PUT then POSTs of max 100, verified, same songs', async () => {
+  const { fake, sp, storage } = setup();
+  const orig = songList('r', 920);
+  const id = fake.addPlaylist('Rock + Boys', orig);
+  const prep = await sp.prepareShuffle({ id, name: 'Rock + Boys' });
+  assert(prep.localCount === 0 && prep.uris.length === 920, 'prep');
+  const before = fake.state.log.length;
+  const progress = [];
+  const r = await sp.runShuffle(prep, (d, t) => progress.push(d));
+  assert(r.status === 'done', `status ${r.status}`);
+  const writes = fake.state.log.slice(before).filter(l => !l.startsWith('GET'));
+  assert(writes[0].startsWith('PUT /v1/playlists/' + id + '/items'), `first write ${writes[0]}`);
+  assert(writes.length === 10 && writes.slice(1).every(l => l.startsWith('POST')), JSON.stringify(writes));
+  const now = fake.uris(id);
+  assert(eq(sorted(now), sorted(orig)) && !eq(now, orig), 'songs changed or not shuffled');
+  const b = sp.backups()[0];
+  assert(b.playlistId === id && eq(b.uris, orig), 'backup wrong');
+  assert(sp.pending() === null, 'pending left set');
+  assert(progress.at(-1) === 920, 'progress');
+  assert(!storage.getItem('ts_token').includes('secret'), '?');
+});
+
+await test('Shuffle with local files: they are dropped (after the screen asked), the rest kept', async () => {
+  const { fake, sp } = setup();
+  const id = fake.addPlaylist('With local', songList('l', 20), { local: 2 });
+  const prep = await sp.prepareShuffle({ id, name: 'With local' });
+  assert(prep.localCount === 2, 'local count');
+  const r = await sp.runShuffle(prep);
+  assert(r.status === 'done' && fake.uris(id).length === 20, 'wrong');
+});
+
+await test('Shuffle a 1-song playlist does nothing', async () => {
+  const { fake, sp } = setup();
+  const id = fake.addPlaylist('Tiny', songList('t', 1));
+  const r = await sp.runShuffle(await sp.prepareShuffle({ id, name: 'Tiny' }));
+  assert(r.status === 'too-small' && sp.backups().length === 0, 'changed it');
+  assert(!fake.state.log.some(l => l.startsWith('PUT')), 'wrote');
+});
+
+await test('Failure mid-write: error shown, pending flag stays, Restore puts it back exactly', async () => {
+  const { fake, sp } = setup({ failWriteAfter: 3 });
+  const orig = songList('f', 500);
+  const id = fake.addPlaylist('Fragile', orig);
+  const prep = await sp.prepareShuffle({ id, name: 'Fragile' });
+  let threw = false;
+  try { await sp.runShuffle(prep); } catch { threw = true; }
+  assert(threw, 'should have failed');
+  assert(fake.uris(id).length === 300, `playlist should be half-written, has ${fake.uris(id).length}`);
+  const p = sp.pending();
+  assert(p && p.playlistId === id, 'pending missing');
+  fake.state.failWriteAfter = null;
+  const r = await sp.restore(p.backupId);
+  assert(r.status === 'done' && eq(fake.uris(id), orig), 'restore wrong');
+  assert(sp.pending() === null, 'pending not cleared');
+});
+
+await test('Merge: every song once, no duplicates, new private playlist, originals untouched', async () => {
+  const { fake, sp } = setup();
+  const rock = songList('r', 675);
+  const boys = songList('b', 245).concat(rock.slice(0, 13));   // 258 with 13 shared
+  const a = fake.addPlaylist('Rock', rock);
+  const b = fake.addPlaylist('$The Boys$', boys);
+  const r = await sp.merge([{ id: a, name: 'Rock' }, { id: b, name: '$The Boys$' }], 'Rock + $The Boys$ (True Shuffle)');
+  assert(r.status === 'done' && r.count === 920 && r.dupes === 13, JSON.stringify(r));
+  const made = fake.state.playlists.get(r.id);
+  assert(made.public === false, 'not private');
+  assert(made.name === 'Rock + $The Boys$ (True Shuffle)', 'name');
+  const now = fake.uris(r.id);
+  assert(new Set(now).size === 920 && eq(sorted(now), sorted(uniqueJoin([rock, boys]))), 'songs wrong');
+  assert(eq(fake.uris(a), rock) && eq(fake.uris(b), boys), 'originals changed');
+});
+
+await test('Merge needs 2 playlists', async () => {
+  const { sp } = setup();
+  let threw = false;
+  try { await sp.merge([{ id: 'x', name: 'x' }], 'n'); } catch { threw = true; }
+  assert(threw, 'allowed 1');
+});
+
+await test('429: waits for Retry-After and carries on', async () => {
+  const { fake, sp, waits } = setup({ rateLimitNext: 2 });
+  fake.addPlaylist('A', songList('a', 3));
+  const list = await sp.myPlaylists();
+  assert(list.length === 1 && waits.length === 2 && waits[0] === 1, `waits ${JSON.stringify(waits)}`);
+});
+
+await test('Expired access token: refreshes with refresh_token + client_id, stores the new refresh token', async () => {
+  const { fake, sp, storage } = setup({ expireAccessOnce: true });
+  fake.addPlaylist('A', songList('a', 3));
+  await sp.myPlaylists();
+  const t = JSON.parse(storage.getItem('ts_token'));
+  assert(t.refresh === fake.state.tokens.refresh && t.refresh !== 'R1', 'new refresh token not saved');
+});
+
+await test('Revoked sign-in: signs out and asks to sign in again', async () => {
+  const { fake, sp } = setup({ expireAccessOnce: true });
+  fake.state.tokens.refresh = 'CHANGED';
+  let err = null;
+  try { await sp.myPlaylists(); } catch (e) { err = e; }
+  assert(err && err.signIn && !sp.isSignedIn(), 'did not sign out');
+});
+
+await test('403 on someone else\'s playlist gives a plain explanation', async () => {
+  const { fake, sp } = setup();
+  const id = fake.addPlaylist('Theirs', songList('t', 5), { owner: 'other' });
+  let err = null;
+  try { await sp.writeUris(id, songList('t', 5)); } catch (e) { err = e; }
+  assert(err && err.message.includes('403'), 'no 403 message');
+});
+
+await test('Backups: newest first, at most 15 kept, delete works', async () => {
+  const { fake, sp } = setup();
+  const id = fake.addPlaylist('B', songList('b', 10));
+  for (let i = 0; i < 17; i++) await sp.runShuffle(await sp.prepareShuffle({ id, name: 'B' }));
+  const list = sp.backups();
+  assert(list.length === 15, `kept ${list.length}`);
+  assert(list[0].date >= list[1].date, 'order');
+  sp.deleteBackup(list[0].id);
+  assert(sp.backups().length === 14, 'delete');
+});
+
+const failed = results.filter(r => !r[1]);
+line(failed.length ? 'fail' : 'pass', `\n${results.length - failed.length} of ${results.length} passed`);
+window.TEST_RESULT = { total: results.length, failed: failed.map(f => `${f[0]}: ${f[2]}`) };
+</script>
+</body>
+</html>

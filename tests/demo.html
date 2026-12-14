@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>True Shuffle (demo with a fake Spotify)</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="top">
+  <h1>True Shuffle</h1>
+  <button id="signout" class="link" hidden>Sign out</button>
+</header>
+<main id="app"><p class="muted">Loading…</p></main>
+<div id="busy" class="overlay" hidden>
+  <div class="card">
+    <div class="spinner" aria-hidden="true"></div>
+    <p id="busy-text">Working…</p>
+    <p class="muted small">Keep this screen open until it says Done.</p>
+  </div>
+</div>
+<script type="module">
+// The real screen code (app.js), wired to a pretend Spotify in memory.
+// Nothing here talks to the real Spotify.
+import { fakeSpotify, memoryStorage, songList } from './fake-spotify.js';
+const fake = fakeSpotify();
+const rock = songList('r', 675);
+fake.addPlaylist('Rock', rock);
+fake.addPlaylist('$The Boys$', songList('b', 245).concat(rock.slice(0, 13)));
+fake.addPlaylist('Work Night Mix', songList('w', 140), { local: 2 });
+fake.addPlaylist('Tiny', songList('t', 1));
+fake.addPlaylist('Not mine', songList('x', 30), { owner: 'someone' });
+const storage = memoryStorage();
+const slow = f => async (...a) => { await new Promise(r => setTimeout(r, 15)); return f(...a); };
+window.TS_TEST_ENV = {
+  fetch: slow(fake.fetch), storage, redirectUri: location.href.split('?')[0],
+  navigate: () => { location.search = '?code=GOODCODE&state=' + encodeURIComponent(storage.getItem('ts_state')); },
+};
+// Survive the pretend sign-in "redirect" by keeping storage in sessionStorage.
+const saved = sessionStorage.getItem('demo_storage');
+if (saved) for (const [k, v] of Object.entries(JSON.parse(saved))) storage.setItem(k, v);
+const set = storage.setItem, rm = storage.removeItem;
+const persist = () => sessionStorage.setItem('demo_storage', JSON.stringify(storage.dump()));
+storage.setItem = (k, v) => { set(k, v); persist(); };
+storage.removeItem = k => { rm(k); persist(); };
+window.FAKE = fake;
+await import('../app.js');
+</script>
+</body>
+</html>

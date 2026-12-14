@@ -1,0 +1,102 @@
+:root {
+  --bg: #17121f;
+  --panel: #241c31;
+  --line: #3a2f4d;
+  --text: #f4f0fa;
+  --muted: #b3a8c4;
+  --accent: #ff8a3d;
+  --accent-text: #1a0f05;
+  --good: #5fd38d;
+  --warn: #ffcc4d;
+  --bad: #ff6b6b;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  -webkit-tap-highlight-color: transparent;
+}
+.top {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px 6px;
+}
+h1 { font-size: 26px; margin: 0; letter-spacing: -0.02em; }
+h2 { font-size: 20px; margin: 22px 0 8px; }
+main { padding: 0 16px 40px; max-width: 640px; margin: 0 auto; }
+.muted { color: var(--muted); }
+.small { font-size: 14px; }
+p { margin: 8px 0; }
+
+button, .button {
+  font: inherit; border: 0; border-radius: 14px; cursor: pointer;
+  min-height: 52px; padding: 12px 18px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  text-decoration: none;
+}
+.primary { background: var(--accent); color: var(--accent-text); font-weight: 700; }
+.secondary { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
+.danger { background: transparent; color: var(--bad); border: 1px solid var(--line); }
+.wide { width: 100%; }
+.link { background: none; color: var(--muted); min-height: 44px; padding: 8px 4px; text-decoration: underline; }
+button:disabled { opacity: 0.45; }
+
+.tabs {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  background: var(--panel); border-radius: 16px; padding: 5px; margin: 8px 0 14px;
+  position: sticky; top: env(safe-area-inset-top); z-index: 2;
+}
+.tabs button { min-height: 46px; background: transparent; color: var(--muted); font-weight: 600; border-radius: 12px; }
+.tabs button[aria-selected="true"] { background: var(--bg); color: var(--text); }
+
+.list { list-style: none; margin: 0; padding: 0; }
+.row {
+  display: flex; align-items: center; gap: 12px;
+  background: var(--panel); border-radius: 16px; padding: 10px 10px 10px 12px; margin-bottom: 8px;
+}
+.row img, .row .noimg { width: 52px; height: 52px; border-radius: 8px; flex: none; object-fit: cover; background: var(--line); }
+.row .info { flex: 1; min-width: 0; }
+.row .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .sub { color: var(--muted); font-size: 14px; }
+.row button { flex: none; }
+label.row { cursor: pointer; }
+.row input[type="checkbox"] { width: 28px; height: 28px; accent-color: var(--accent); flex: none; }
+
+.notice { border-radius: 16px; padding: 14px 16px; margin: 10px 0; background: var(--panel); border-left: 5px solid var(--accent); }
+.notice.good { border-color: var(--good); }
+.notice.warn { border-color: var(--warn); }
+.notice.bad { border-color: var(--bad); }
+.notice .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+.field { display: block; margin: 14px 0; }
+.field span { display: block; color: var(--muted); font-size: 14px; margin-bottom: 6px; }
+.field input {
+  width: 100%; font: inherit; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-height: 52px;
+}
+.stickybar {
+  position: sticky; bottom: 0; padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, var(--bg) 30%);
+}
+
+.overlay {
+  position: fixed; inset: 0; background: rgba(10, 6, 16, 0.82);
+  display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 10;
+}
+.overlay[hidden] { display: none; }
+.card { background: var(--panel); border-radius: 20px; padding: 26px 22px; text-align: center; max-width: 360px; width: 100%; }
+.spinner {
+  width: 44px; height: 44px; margin: 0 auto 12px; border-radius: 50%;
+  border: 4px solid var(--line); border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.hero { text-align: center; padding: 30px 6px; }
+.hero img { width: 96px; height: 96px; border-radius: 22px; }
+.steps { text-align: left; padding-left: 22px; }
+.steps li { margin: 6px 0; }

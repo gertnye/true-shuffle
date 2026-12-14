@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>True Shuffle</title>
+<meta name="description" content="Put your own Spotify playlists in a truly random order.">
+<meta name="theme-color" content="#17121f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="True Shuffle">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>True Shuffle</h1>
+  <button id="signout" class="link" hidden>Sign out</button>
+</header>
+
+<main id="app">
+  <p class="muted">Loading…</p>
+</main>
+
+<div id="busy" class="overlay" hidden>
+  <div class="card">
+    <div class="spinner" aria-hidden="true"></div>
+    <p id="busy-text">Working…</p>
+    <p class="muted small">Keep this screen open until it says Done.</p>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
