@@ -33,8 +33,16 @@ export function fakeSpotify(opts = {}) {
     writes: 0,
     expireAccessOnce: !!opts.expireAccessOnce,
     useOldTrackField: !!opts.useOldTrackField,
+    liked: [],              // Liked Songs, newest first: [{uri,is_local}]
+    likedForbidden: !!opts.likedForbidden,   // answer 403 on /me/tracks (sign-in lacks the scope)
+    scope: opts.scope ?? null,               // "scope" to send with tokens (null = leave it out)
     nextId: 1,
   };
+
+  function setLiked(uris, local = 0) {
+    state.liked = uris.map(uri => ({ uri, is_local: false }));
+    for (let i = 0; i < local; i++) state.liked.splice(Math.min(i * 5, state.liked.length), 0, { uri: `spotify:local:a:b:liked${i}:180`, is_local: true });
+  }
 
   function addPlaylist(name, uris, { owner = me, collaborative = false, local = 0 } = {}) {
     const id = `pl${state.nextId++}`;
@@ -64,7 +72,7 @@ export function fakeSpotify(opts = {}) {
       if (f.get('grant_type') === 'refresh_token') {
         if (f.get('refresh_token') !== state.tokens.refresh) return response(400, { error: 'invalid_grant', error_description: 'Refresh token revoked' });
         state.tokens = { access: `A${state.nextId++}`, refresh: `R${state.nextId++}` };   // rotate like Spotify does
-        return response(200, { access_token: state.tokens.access, refresh_token: state.tokens.refresh, expires_in: 3600 });
+        return response(200, { access_token: state.tokens.access, refresh_token: state.tokens.refresh, expires_in: 3600, ...(state.scope != null && { scope: state.scope }) });
       }
       return response(400, { error: 'unsupported_grant_type' });
     }
@@ -80,6 +88,15 @@ export function fakeSpotify(opts = {}) {
     const body = init.body ? JSON.parse(init.body) : null;
 
     if (method === 'GET' && path === '/me') return response(200, { id: me, display_name: 'Tester' });
+
+    if (method === 'GET' && path === '/me/tracks') {
+      if (state.likedForbidden) return response(403, { error: { status: 403, message: 'Insufficient client scope' } });
+      const limit = Math.min(+q.get('limit') || 20, 50), offset = +q.get('offset') || 0;
+      if ((+q.get('limit') || 20) > 50) return response(400, { error: { message: 'Invalid limit' } });
+      const items = state.liked.slice(offset, offset + limit).map(e => ({ added_at: '2026-01-01T00:00:00Z', is_local: e.is_local, track: { uri: e.uri, type: 'track', name: e.uri } }));
+      const next = offset + limit < state.liked.length ? `https://api.spotify.com/v1/me/tracks?offset=${offset + limit}&limit=${limit}` : null;
+      return response(200, { items, next, total: state.liked.length });
+    }
 
     if (path === '/me/playlists' && method === 'GET') {
       const limit = Math.min(+q.get('limit') || 20, 50), offset = +q.get('offset') || 0;
@@ -126,7 +143,7 @@ export function fakeSpotify(opts = {}) {
   }
 
   const uris = p => state.playlists.get(p).entries.map(e => e.uri);
-  return { fetch: fetchImpl, state, addPlaylist, uris, me };
+  return { fetch: fetchImpl, state, addPlaylist, setLiked, uris, me };
 }
 
 export const songList = (prefix, n) => Array.from({ length: n }, (_, i) => `spotify:track:${prefix}${String(i).padStart(4, '0')}`);

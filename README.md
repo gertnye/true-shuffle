@@ -7,6 +7,12 @@ works like an app.
 - **Shuffle**: puts a playlist in a new random order (like shuffling a deck
   of cards once) and saves that order in Spotify. Play it with Spotify's
   shuffle **OFF**: every song plays once before any repeats.
+- **Liked Songs** (top of the Shuffle tab): Spotify doesn't let any app
+  reorder Liked Songs, so this copies all of them into one private playlist,
+  "Liked Songs (True Shuffle)", in a random order. Tap it again any time to
+  reshuffle that playlist and pick up new likes (the old order is backed up
+  first). Liked Songs itself is never changed. The first time, it asks you to
+  sign in again so Spotify lets it read your Liked Songs.
 - **Merge**: combines 2 or more playlists into a NEW private playlist, with
   every song once (no doubles), in random order. The originals aren't changed.
 - **Undo**: before every shuffle, the old order is saved on the phone. Tap
@@ -30,7 +36,7 @@ Spotify developer app ("True Shuffle").
 - `spotify.js`: talking to Spotify (sign-in, reading, shuffling, merging, backups)
 - `manifest.webmanifest`, `icon-*.png`: make "Add to Home Screen" look like an app
 - `tests/tests.html`: automatic tests against a pretend Spotify (open it through
-  a local web server, and it should say "22 of 22 passed")
+  a local web server, and it should say "29 of 29 passed")
 - `tests/demo.html`: the real screen wired to a pretend Spotify, for trying
   things safely
 

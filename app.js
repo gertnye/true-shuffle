@@ -1,5 +1,5 @@
 // True Shuffle — the screen. The Spotify logic lives in spotify.js.
-import { createClient } from './spotify.js';
+import { createClient, LIKED_NAME } from './spotify.js';
 
 // The address Spotify sends you back to: this page's folder, e.g.
 // https://yourname.github.io/true-shuffle/  (must match the developer app exactly).
@@ -63,7 +63,7 @@ async function job(fn) {
   message = null;
   try { await fn(); }
   catch (e) {
-    message = { kind: 'bad', text: e.message || String(e) };
+    message = { kind: 'bad', text: e.message || String(e), signInAgain: !!e.needsScope };
     if (e.signIn) playlists = null;
   }
   finally { clearBusy(); render(); window.scrollTo(0, 0); }
@@ -99,6 +99,26 @@ async function doShuffle(p) {
     message = r.status === 'done'
       ? { kind: 'good', text: `Done! “${p.name}” is now in a fresh random order. Open it in Spotify, turn shuffle OFF, and press play.`, link: openLink(p.id) }
       : { kind: 'warn', text: `Saved, but the check afterwards did not match exactly. Open the playlist to look, and use Undo if anything is missing.`, link: openLink(p.id) };
+  });
+}
+
+async function doShuffleLiked() {
+  await job(async () => {
+    const r = await sp.shuffleLiked(s => {
+      if (s.step === 'read') setBusy('Reading your Liked Songs…');
+      else if (s.step === 'find') setBusy('Looking for your shuffled copy…');
+      else if (s.step === 'create') setBusy(`Creating “${LIKED_NAME}”…`);
+      else if (s.step === 'write') setBusy(`Adding songs in a random order… ${s.done} of ${s.total}`);
+      else if (s.step === 'check') setBusy('Checking the result…');
+    });
+    const local = r.localCount > 0 ? ` ${r.localCount} local file(s) can't be copied and were left out.` : '';
+    const what = r.created
+      ? `Made “${LIKED_NAME}”, a private playlist with all ${r.count} of your Liked Songs in a true random order.`
+      : `“${LIKED_NAME}” now has all ${r.count} of your Liked Songs (new likes included) in a fresh random order.`;
+    message = r.status === 'done'
+      ? { kind: 'good', text: `Done! ${what}${local} Your Liked Songs were not changed. Play the copy with shuffle OFF.`, link: openLink(r.id) }
+      : { kind: 'warn', text: `Saved “${LIKED_NAME}”, but the check afterwards did not match exactly. Please look at the playlist.`, link: openLink(r.id) };
+    await loadPlaylists();
   });
 }
 
@@ -151,6 +171,7 @@ function messageBox() {
   return el('div', { class: `notice ${message.kind}`, role: 'status' },
     el('p', {}, message.text),
     el('div', { class: 'actions' },
+      message.signInAgain && el('button', { class: 'primary', onclick: () => sp.startSignIn() }, 'Sign in again'),
       message.link && el('a', { class: 'button primary', href: message.link, target: '_blank', rel: 'noopener' }, 'Open in Spotify'),
       el('button', { class: 'secondary', onclick: () => { message = null; render(); } }, 'OK')));
 }
@@ -188,9 +209,24 @@ function cover(p) {
   return p.image ? el('img', { src: p.image, alt: '', loading: 'lazy' }) : el('div', { class: 'noimg' });
 }
 
-function shuffleTab() {
-  if (!playlists.length) return el('p', { class: 'muted' }, 'No playlists found that you own. True Shuffle can only reorder your own playlists.');
+function likedRow() {
   return [
+    el('ul', { class: 'list' },
+      el('li', { class: 'row liked' },
+        el('div', { class: 'heart', 'aria-hidden': 'true' }, '♥'),
+        el('div', { class: 'info' },
+          el('div', { class: 'name' }, 'Liked Songs'),
+          el('div', { class: 'sub' }, `Shuffled into “${LIKED_NAME}”`)),
+        el('button', { class: 'primary', onclick: doShuffleLiked }, 'Shuffle'))),
+    el('p', { class: 'muted small' }, 'Spotify doesn’t let any app reorder Liked Songs, so this copies them into one playlist of yours in a random order. Tap again any time to reshuffle it and add new likes.'),
+  ];
+}
+
+function shuffleTab() {
+  if (!playlists.length) return [...likedRow(), el('p', { class: 'muted' }, 'No playlists found that you own. True Shuffle can only reorder your own playlists.')];
+  return [
+    ...likedRow(),
+    el('h2', {}, 'Your playlists'),
     el('p', { class: 'muted small' }, 'Tap Shuffle to put a playlist in a new random order. A backup of the old order is kept on this phone (see Undo).'),
     el('ul', { class: 'list' }, playlists.map(p =>
       el('li', { class: 'row' },

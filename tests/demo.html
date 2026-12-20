@@ -30,6 +30,7 @@ fake.addPlaylist('$The Boys$', songList('b', 245).concat(rock.slice(0, 13)));
 fake.addPlaylist('Work Night Mix', songList('w', 140), { local: 2 });
 fake.addPlaylist('Tiny', songList('t', 1));
 fake.addPlaylist('Not mine', songList('x', 30), { owner: 'someone' });
+fake.setLiked(songList('L', 820), 1);
 const storage = memoryStorage();
 const slow = f => async (...a) => { await new Promise(r => setTimeout(r, 15)); return f(...a); };
 window.TS_TEST_ENV = {

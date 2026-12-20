@@ -85,7 +85,7 @@ await test('Sign-in: authorize URL has the right pieces, and the callback gets t
   assert(p.get('redirect_uri') === 'https://x.github.io/true-shuffle/', 'redirect');
   assert(p.get('code_challenge_method') === 'S256', 'S256');
   assert(p.get('code_challenge') === await codeChallenge(storage.getItem('ts_verifier')), 'challenge');
-  assert(p.get('scope') === 'playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private', 'scope');
+  assert(p.get('scope') === 'playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read', 'scope');
   assert(!p.has('client_secret'), 'secret!');
   const ok = await sp.finishSignIn(`?code=GOODCODE&state=${encodeURIComponent(p.get('state'))}`);
   assert(ok && sp.isSignedIn(), 'not signed in');
@@ -253,6 +253,82 @@ await test('Backups: newest first, at most 15 kept, delete works', async () => {
   assert(list[0].date >= list[1].date, 'order');
   sp.deleteBackup(list[0].id);
   assert(sp.backups().length === 14, 'delete');
+});
+
+// ---------------- Liked Songs
+
+await test('Liked Songs: first run makes a private "Liked Songs (True Shuffle)" with every liked song once, shuffled', async () => {
+  const { fake, sp, storage } = setup();
+  const liked = songList('L', 1234);
+  fake.setLiked(liked, 3);
+  const r = await sp.shuffleLiked();
+  assert(r.status === 'done' && r.created && r.count === 1234 && r.localCount === 3, JSON.stringify(r));
+  const made = fake.state.playlists.get(r.id);
+  assert(made.name === 'Liked Songs (True Shuffle)' && made.public === false, 'name/private');
+  const now = fake.uris(r.id);
+  assert(eq(sorted(now), sorted(liked)), 'songs lost or doubled');
+  assert(!eq(now, liked), 'not shuffled');
+  assert(storage.getItem('ts_liked_playlist') === r.id, 'id not remembered');
+  assert(!fake.state.log.some(l => /\/me\/tracks/.test(l) && !l.startsWith('GET')), 'touched Liked Songs');
+  assert(fake.state.log.filter(l => l.startsWith('GET /v1/me/tracks')).length === 25, 'should read 50 at a time');
+});
+
+await test('Liked Songs: second run reshuffles the same playlist, adds new likes, and backs up first', async () => {
+  const { fake, sp } = setup();
+  fake.setLiked(songList('L', 300));
+  const first = await sp.shuffleLiked();
+  const before = fake.uris(first.id);
+  fake.setLiked(songList('L', 310));   // 10 new likes
+  const r = await sp.shuffleLiked();
+  assert(r.status === 'done' && !r.created && r.id === first.id && r.count === 310, JSON.stringify(r));
+  assert([...fake.state.playlists.values()].filter(p => p.name === 'Liked Songs (True Shuffle)').length === 1, 'made a duplicate');
+  assert(eq(sorted(fake.uris(r.id)), sorted(songList('L', 310))), 'songs wrong');
+  const b = sp.backups()[0];
+  assert(b && b.id === r.backupId && eq(b.uris, before), 'no backup of the old order');
+  assert(!sp.pending(), 'pending left behind');
+});
+
+await test('Liked Songs: finds the playlist by name if this phone forgot its id', async () => {
+  const { fake, sp, storage } = setup();
+  fake.setLiked(songList('L', 20));
+  const old = fake.addPlaylist('Liked Songs (True Shuffle)', songList('L', 5));
+  storage.removeItem('ts_liked_playlist');
+  const r = await sp.shuffleLiked();
+  assert(r.id === old && !r.created && r.count === 20, JSON.stringify(r));
+});
+
+await test('Liked Songs: an old sign-in without permission asks to sign in again, and changes nothing', async () => {
+  const { fake, sp } = setup({ likedForbidden: true });
+  fake.setLiked(songList('L', 20));
+  let err = null;
+  try { await sp.shuffleLiked(); } catch (e) { err = e; }
+  assert(err && err.needsScope, 'no sign-in-again prompt');
+  assert(fake.state.playlists.size === 0, 'made a playlist anyway');
+});
+
+await test('Liked Songs: a sign-in known to lack the scope asks before calling Spotify', async () => {
+  const { fake, sp, storage } = setup();
+  const t = JSON.parse(storage.getItem('ts_token'));
+  storage.setItem('ts_token', JSON.stringify({ ...t, scope: 'playlist-read-private playlist-modify-private' }));
+  let err = null;
+  try { await sp.shuffleLiked(); } catch (e) { err = e; }
+  assert(err && err.needsScope && !sp.hasScope('user-library-read'), 'did not ask');
+  assert(!fake.state.log.some(l => l.includes('/me/tracks')), 'called Spotify anyway');
+});
+
+await test('Sign-in asks for permission to read Liked Songs', async () => {
+  const fake = fakeSpotify();
+  let went = null;
+  const sp = createClient({ fetch: fake.fetch, storage: memoryStorage(), redirectUri: 'https://x.github.io/true-shuffle/', navigate: u => { went = u; } });
+  await sp.startSignIn();
+  assert(new URL(went).searchParams.get('scope').split(' ').includes('user-library-read'), 'scope missing');
+});
+
+await test('Liked Songs: empty library gives a plain message', async () => {
+  const { sp } = setup();
+  let err = null;
+  try { await sp.shuffleLiked(); } catch (e) { err = e; }
+  assert(err && /no songs/.test(err.message), 'wrong message');
 });
 
 const failed = results.filter(r => !r[1]);

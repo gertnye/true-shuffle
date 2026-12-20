@@ -4,7 +4,8 @@
 // Sign-in tokens are kept only in this browser's localStorage.
 
 export const CLIENT_ID = 'df053e2805ce4b6f83952109da8ad550';
-export const SCOPES = 'playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private';
+export const SCOPES = 'playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read';
+export const LIKED_NAME = 'Liked Songs (True Shuffle)';
 const API = 'https://api.spotify.com/v1';
 const ACCOUNTS = 'https://accounts.spotify.com';
 const KEY = {
@@ -13,6 +14,7 @@ const KEY = {
   state: 'ts_state',
   backups: 'ts_backups',     // [{ id, playlistId, name, date, uris }]
   pending: 'ts_pending',     // a write that has started but not finished
+  liked: 'ts_liked_playlist', // id of the "Liked Songs (True Shuffle)" playlist
 };
 const MAX_BACKUPS = 15;
 
@@ -126,6 +128,7 @@ export function createClient(env) {
       access: data.access_token,
       refresh: data.refresh_token || old.refresh,   // Spotify may send a new one; keep the old if not
       expiresAt: Date.now() + (data.expires_in || 3600) * 1000,
+      scope: data.scope ?? old.scope ?? null,       // what this sign-in is allowed to do
     };
     writeJson(KEY.token, token);
     return token;
@@ -155,6 +158,13 @@ export function createClient(env) {
   }
 
   function isSignedIn() { return !!readJson(KEY.token, null)?.refresh; }
+
+  // False only when Spotify told us this sign-in lacks the scope
+  // (sign-ins from before Liked Songs support never asked for it).
+  function hasScope(name) {
+    const s = readJson(KEY.token, null)?.scope;
+    return s == null || s.split(' ').includes(name);
+  }
   function signOut() { store.removeItem(KEY.token); }
 
   async function refresh() {
@@ -250,6 +260,19 @@ export function createClient(env) {
     return { uris, localCount };
   }
 
+  // Your Liked Songs, newest first, plus how many local files were skipped.
+  async function likedUris() {
+    const entries = await allPages('/me/tracks?limit=50');
+    const uris = [];
+    let localCount = 0;
+    for (const e of entries) {
+      const song = e.item || e.track;
+      if (e.is_local || !song || !song.uri || song.uri.startsWith('spotify:local:')) { localCount++; continue; }
+      uris.push(song.uri);
+    }
+    return { uris: uniqueJoin([uris]), localCount };
+  }
+
   // Replaces the whole playlist with uris, in that order.
   async function writeUris(id, uris, progress) {
     const parts = chunks(uris, 100);
@@ -335,6 +358,60 @@ export function createClient(env) {
     return { status: ok ? 'done' : 'mismatch', id: created.id, count: order.length, dupes: songTotal - all.length, localTotal };
   }
 
+  // Liked Songs can't be reordered by any program, so this copies them into
+  // one playlist of your own, "Liked Songs (True Shuffle)", in a random order.
+  // The first run creates it; later runs re-copy (picking up new likes) and
+  // reshuffle that same playlist, after backing it up. Liked Songs itself is
+  // never changed.
+  async function shuffleLiked(progress) {
+    const askAgain = text => { const e = new Error(text); e.needsScope = true; return e; };
+    if (!hasScope('user-library-read')) {
+      throw askAgain('True Shuffle needs permission to read your Liked Songs. Tap "Sign in again" to give it (one time only).');
+    }
+    progress?.({ step: 'read' });
+    let liked;
+    try { liked = await likedUris(); }
+    catch (e) {
+      if (/\(403\)/.test(e.message)) throw askAgain('Spotify would not share your Liked Songs. Tap "Sign in again" to give True Shuffle permission.');
+      throw e;
+    }
+    if (liked.uris.length === 0) throw new Error('Your Liked Songs has no songs that can be copied.');
+
+    // Find our playlist from last time: by the saved id, or else by its name.
+    progress?.({ step: 'find' });
+    const mine = await myPlaylists();
+    const savedId = store.getItem(KEY.liked);
+    let target = mine.find(p => p.id === savedId) || mine.find(p => p.name === LIKED_NAME) || null;
+
+    const order = shuffled(liked.uris);
+    let created = false;
+    let backupId = null;
+    if (target) {
+      const old = await playlistUris(target.id);
+      if (old.uris.length) {
+        const b = saveBackup(target.id, target.name, old.uris);
+        backupId = b.id;
+        writeJson(KEY.pending, { playlistId: target.id, name: target.name, backupId: b.id, date: b.date });
+      }
+    } else {
+      progress?.({ step: 'create' });
+      const made = await call('POST', '/me/playlists', {
+        name: LIKED_NAME,
+        description: 'A copy of my Liked Songs in a true random order. Play with shuffle OFF. Made by True Shuffle.',
+        public: false,
+      });
+      if (!made?.id) throw new Error('Spotify did not return the new playlist.');
+      target = { id: made.id, name: LIKED_NAME };
+      created = true;
+    }
+    store.setItem(KEY.liked, target.id);
+    await writeUris(target.id, order, (done, total) => progress?.({ step: 'write', done, total }));
+    progress?.({ step: 'check' });
+    const ok = await matches(target.id, order);
+    clearPending();
+    return { status: ok ? 'done' : 'mismatch', id: target.id, count: order.length, created, backupId, localCount: liked.localCount };
+  }
+
   async function restore(backupId, progress) {
     const b = backups().find(x => x.id === backupId);
     if (!b) throw new Error('That backup is gone.');
@@ -346,9 +423,9 @@ export function createClient(env) {
   }
 
   return {
-    startSignIn, finishSignIn, isSignedIn, signOut,
-    call, myPlaylists, playlistUris, writeUris,
+    startSignIn, finishSignIn, isSignedIn, signOut, hasScope,
+    call, myPlaylists, playlistUris, likedUris, writeUris,
     backups, deleteBackup, pending, clearPending,
-    prepareShuffle, runShuffle, merge, restore,
+    prepareShuffle, runShuffle, merge, shuffleLiked, restore,
   };
 }
